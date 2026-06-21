@@ -1,0 +1,4 @@
+[tool.pytest.ini_options]
+markers = [
+    "integration: marks tests that require IB Gateway connection (deselect with '-m \"not integration\"')",
+]

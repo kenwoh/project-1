@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IBKR Wheel Screener</title>
+<style>
+  /* === Reset & Base === */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: #1a1d23;
+    color: #e0e0e0;
+    min-height: 100vh;
+    line-height: 1.5;
+  }
+
+  /* === Header === */
+  .header {
+    background: #21252b;
+    border-bottom: 1px solid #333;
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .header h1 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    color: #f0f0f0;
+    letter-spacing: -0.02em;
+  }
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .status-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+    margin-right: 6px;
+  }
+  .status-dot.connected { background: #4caf50; box-shadow: 0 0 6px rgba(76,175,80,0.5); }
+  .status-dot.disconnected { background: #f44336; box-shadow: 0 0 6px rgba(244,67,54,0.5); }
+  .timestamp { font-size: 0.8rem; color: #888; }
+
+  /* === Stale Warning === */
+  .stale-banner {
+    background: #3e3500;
+    border-bottom: 1px solid #6b5e00;
+    color: #ffd54f;
+    padding: 10px 24px;
+    font-size: 0.85rem;
+    display: none;
+  }
+  .stale-banner.visible { display: block; }
+
+  /* === Account Bar === */
+  .account-bar {
+    background: #282c34;
+    border-bottom: 1px solid #333;
+    padding: 14px 24px;
+    display: flex;
+    gap: 32px;
+    flex-wrap: wrap;
+    font-size: 0.9rem;
+  }
+  .account-bar .metric-label {
+    color: #888;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .account-bar .metric-value {
+    color: #e0e0e0;
+    font-weight: 600;
+    font-size: 1.1rem;
+  }
+  .account-bar .metric-value.placeholder { color: #555; }
+
+  /* === Refresh Controls === */
+  .controls {
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .btn {
+    padding: 8px 20px;
+    border: none;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s, opacity 0.15s;
+  }
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .btn-refresh {
+    background: #3b82f6;
+    color: #fff;
+  }
+  .btn-refresh:hover:not(:disabled) { background: #2563eb; }
+  .btn-retry {
+    background: #f59e0b;
+    color: #111;
+  }
+  .progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.85rem;
+    color: #aaa;
+  }
+  .progress-bar {
+    width: 200px;
+    height: 6px;
+    background: #333;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .progress-bar-fill {
+    height: 100%;
+    background: #3b82f6;
+    border-radius: 3px;
+    transition: width 0.3s;
+    width: 0%;
+  }
+  .error-banner {
+    background: #4a1515;
+    color: #fca5a5;
+    padding: 10px 24px;
+    font-size: 0.85rem;
+    display: none;
+  }
+  .error-banner.visible { display: block; }
+
+  /* === Setup Instructions === */
+  .setup-box {
+    margin: 48px auto;
+    max-width: 500px;
+    background: #21252b;
+    border: 1px solid #333;
+    border-radius: 8px;
+    padding: 32px;
+    text-align: center;
+  }
+  .setup-box h2 { margin-bottom: 12px; font-size: 1.1rem; }
+  .setup-box ol {
+    text-align: left;
+    margin: 16px 0;
+    padding-left: 20px;
+    color: #aaa;
+    line-height: 1.8;
+  }
+  .setup-box code {
+    background: #333;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 0.85rem;
+    color: #ffd54f;
+  }
+
+  /* === Table === */
+  .table-container {
+    padding: 0 24px 24px;
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+  }
+  thead { position: sticky; top: 0; z-index: 1; }
+  th {
+    background: #282c34;
+    color: #aaa;
+    font-weight: 600;
+    text-transform: uppercase;
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    padding: 10px 12px;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    border-bottom: 2px solid #444;
+  }
+  th:hover { color: #e0e0e0; }
+  th .sort-arrow { margin-left: 4px; font-size: 0.65rem; }
+  th.sorted-asc { color: #60a5fa; }
+  th.sorted-desc { color: #60a5fa; }
+  td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #2a2d35;
+    white-space: nowrap;
+  }
+  tr.data-row { cursor: pointer; }
+  tr.data-row:hover { background: #282c34; }
+  tr.expanded { background: #252830; }
+
+  /* === Score Colors === */
+  .score-high { color: #4caf50; font-weight: 700; }
+  .score-mid { color: #ff9800; font-weight: 700; }
+  .score-low { color: #f44336; font-weight: 700; }
+
+  /* === Capacity Pills === */
+  .pill {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pill-fits { background: #1b3a1b; color: #4caf50; }
+  .pill-no-capacity { background: #3a1b1b; color: #f44336; }
+  .pill-position { background: #1b2a3a; color: #60a5fa; }
+
+  /* === Sub-score Row === */
+  .sub-row { display: none; }
+  .sub-row.open { display: table-row; }
+  .sub-row td {
+    padding: 16px 24px;
+    background: #1e2026;
+    border-bottom: 1px solid #333;
+  }
+  .sub-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+  }
+  .sub-item {}
+  .sub-item-label {
+    font-size: 0.72rem;
+    color: #888;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 4px;
+  }
+  .sub-item-value {
+    font-size: 1rem;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .sub-bar {
+    height: 4px;
+    background: #333;
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .sub-bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 0.3s;
+  }
+
+  /* === Positions Section === */
+  .section-title {
+    padding: 20px 24px 8px;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: #ccc;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .empty-message {
+    padding: 16px 24px;
+    color: #555;
+    font-style: italic;
+  }
+  .pnl-positive { color: #4caf50; }
+  .pnl-negative { color: #f44336; }
+
+  /* === Toast === */
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    background: #333;
+    color: #e0e0e0;
+    padding: 12px 20px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    opacity: 0;
+    transform: translateY(10px);
+    transition: opacity 0.3s, transform 0.3s;
+    z-index: 100;
+    pointer-events: none;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .toast.error { background: #4a1515; color: #fca5a5; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<header class="header">
+  <h1>Wheel Strategy Screener</h1>
+  <div class="header-right">
+    <span id="gatewayStatus">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="statusLabel">Gateway: --</span>
+    </span>
+    <span class="timestamp" id="lastRefresh">Last refresh: --</span>
+  </div>
+</header>
+
+<!-- Stale Warning -->
+<div class="stale-banner" id="staleBanner">
+  ⚠ Stale data — Gateway disconnected or data is over {{ stale_threshold_minutes }} minutes old. Last-known data shown.
+</div>
+
+<!-- Error Banner -->
+<div class="error-banner" id="errorBanner"></div>
+
+<!-- Account Summary -->
+<div class="account-bar" id="accountBar">
+  <div>
+    <div class="metric-label">Net Liq. Value</div>
+    <div class="metric-value placeholder" id="acctNLV">--</div>
+  </div>
+  <div>
+    <div class="metric-label">Buying Power</div>
+    <div class="metric-value placeholder" id="acctBP">--</div>
+  </div>
+  <div>
+    <div class="metric-label">Deployed</div>
+    <div class="metric-value placeholder" id="acctDeployed">--</div>
+  </div>
+  <div>
+    <div class="metric-label">Available</div>
+    <div class="metric-value placeholder" id="acctAvailable">--</div>
+  </div>
+</div>
+
+<!-- Controls -->
+<div class="controls">
+  <button class="btn btn-refresh" id="refreshBtn" onclick="triggerRefresh()">⟳ Refresh</button>
+  <div class="progress" id="progressArea" style="display:none">
+    <div class="progress-bar"><div class="progress-bar-fill" id="progressFill"></div></div>
+    <span id="progressLabel">Scanning...</span>
+  </div>
+</div>
+
+<!-- Setup / No Data -->
+<div class="setup-box" id="setupBox" style="display:none">
+  <h2>No Data Available</h2>
+  <p style="color:#888;margin-bottom:12px">The dashboard needs data from IB Gateway to show candidates.</p>
+  <ol>
+    <li>Start <strong>IB Gateway</strong> (or TWS) and log in</li>
+    <li>Ensure API connections are enabled on port <code id="setupPort">4002</code></li>
+    <li>Click <strong>Retry</strong> below</li>
+  </ol>
+  <button class="btn btn-retry" onclick="triggerRefresh()">Retry Connection</button>
+</div>
+
+<!-- Candidate Table -->
+<div class="table-container" id="tableContainer">
+  <table>
+    <thead>
+      <tr>
+        <th data-col="ticker" onclick="sortBy('ticker')">Ticker <span class="sort-arrow"></span></th>
+        <th data-col="price" onclick="sortBy('price')">Price <span class="sort-arrow"></span></th>
+        <th data-col="composite_score" onclick="sortBy('composite_score')" class="sorted-desc">Score <span class="sort-arrow">▼</span></th>
+        <th data-col="iv_rank" onclick="sortBy('iv_rank')">IV Rank <span class="sort-arrow"></span></th>
+        <th data-col="roic_annualized" onclick="sortBy('roic_annualized')">ROIC% <span class="sort-arrow"></span></th>
+        <th data-col="atm_spread" onclick="sortBy('atm_spread')">Spread <span class="sort-arrow"></span></th>
+        <th data-col="days_to_earnings" onclick="sortBy('days_to_earnings')">Earnings <span class="sort-arrow"></span></th>
+        <th data-col="capacity" onclick="sortBy('capacity')">Capacity <span class="sort-arrow"></span></th>
+      </tr>
+    </thead>
+    <tbody id="candidateBody">
+    </tbody>
+  </table>
+</div>
+
+<!-- Positions -->
+<div class="section-title">Your Positions</div>
+<div id="positionsArea">
+  <div class="empty-message" id="positionsEmpty">No active wheel positions</div>
+  <div class="table-container" id="positionsTable" style="display:none">
+    <table>
+      <thead>
+        <tr>
+          <th>Ticker</th><th>Type</th><th>Qty</th><th>Market Value</th><th>Unrealized P&amp;L</th><th>Avg Cost</th>
+        </tr>
+      </thead>
+      <tbody id="positionsBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<!-- Embedded Data -->
+<script id="dashboard-data" type="application/json">
+{{ candidates | tojson | safe }}
+</script>
+<script id="account-data" type="application/json">
+{{ account_summary | tojson | safe if account_summary else 'null' }}
+</script>
+<script id="positions-data" type="application/json">
+{{ positions | tojson | safe }}
+</script>
+<script id="meta-data" type="application/json">
+{
+  "is_stale": {{ is_stale | lower }},
+  "gateway_connected": {{ gateway_connected | lower }},
+  "last_refresh": {{ ("'" + last_refresh + "'") | safe if last_refresh else 'null' }},
+  "refresh_error": {{ ("'" + refresh_error + "'") | safe if refresh_error else 'null' }}
+}
+</script>
+
+<script>
+// =========================================================================
+// State
+// =========================================================================
+let candidates = [];
+let account = null;
+let positions = [];
+let meta = {};
+let sortColumn = 'composite_score';
+let sortDirection = 'desc';
+let expandedRow = null;
+let refreshRunning = false;
+let eventSource = null;
+
+// =========================================================================
+// Init
+// =========================================================================
+function init() {
+  try {
+    candidates = JSON.parse(document.getElementById('dashboard-data').textContent) || [];
+    account = JSON.parse(document.getElementById('account-data').textContent);
+    positions = JSON.parse(document.getElementById('positions-data').textContent) || [];
+    meta = JSON.parse(document.getElementById('meta-data').textContent) || {};
+  } catch(e) { console.error('Parse error:', e); }
+
+  // Status
+  updateGatewayStatus(meta.gateway_connected);
+  updateTimestamp(meta.last_refresh);
+
+  // Stale banner
+  if (meta.is_stale) {
+    document.getElementById('staleBanner').classList.add('visible');
+  }
+
+  // Error banner
+  if (meta.refresh_error) {
+    showError(meta.refresh_error);
+  }
+
+  // Account
+  renderAccount(account);
+
+  // Setup vs table
+  if (candidates.length === 0) {
+    document.getElementById('setupBox').style.display = 'block';
+    document.getElementById('setupPort').textContent = '4002';
+  } else {
+    document.getElementById('setupBox').style.display = 'none';
+    renderTable(candidates);
+  }
+
+  // Positions
+  renderPositions(positions);
+}
+
+// =========================================================================
+// Gateway Status
+// =========================================================================
+function updateGatewayStatus(connected) {
+  const dot = document.getElementById('statusDot');
+  const label = document.getElementById('statusLabel');
+  if (connected) {
+    dot.className = 'status-dot connected';
+    label.textContent = 'Gateway: Connected';
+  } else {
+    dot.className = 'status-dot disconnected';
+    label.textContent = 'Gateway: Disconnected';
+  }
+}
+
+function updateTimestamp(ts) {
+  const el = document.getElementById('lastRefresh');
+  if (ts) {
+    const d = new Date(ts);
+    el.textContent = 'Last refresh: ' + d.toLocaleString();
+  } else {
+    el.textContent = 'Last refresh: --';
+  }
+}
+
+// =========================================================================
+// Account Bar
+// =========================================================================
+function renderAccount(acct) {
+  if (!acct) {
+    document.getElementById('acctNLV').textContent = '--';
+    document.getElementById('acctBP').textContent = '--';
+    document.getElementById('acctDeployed').textContent = '--';
+    document.getElementById('acctAvailable').textContent = '--';
+    document.getElementById('acctNLV').classList.add('placeholder');
+    document.getElementById('acctBP').classList.add('placeholder');
+    document.getElementById('acctDeployed').classList.add('placeholder');
+    document.getElementById('acctAvailable').classList.add('placeholder');
+    return;
+  }
+  const fmt = (v) => v ? '$' + Number(v).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 0}) : '--';
+  document.getElementById('acctNLV').textContent = fmt(acct.net_liquidation_value);
+  document.getElementById('acctBP').textContent = fmt(acct.buying_power);
+  document.getElementById('acctDeployed').textContent = fmt(acct.deployed_capital || 0);
+  document.getElementById('acctAvailable').textContent = fmt(acct.available_capacity || 0);
+  document.getElementById('acctNLV').classList.remove('placeholder');
+  document.getElementById('acctBP').classList.remove('placeholder');
+  document.getElementById('acctDeployed').classList.remove('placeholder');
+  document.getElementById('acctAvailable').classList.remove('placeholder');
+}
+
+// =========================================================================
+// Table Rendering
+// =========================================================================
+function renderTable(list) {
+  const body = document.getElementById('candidateBody');
+  body.innerHTML = '';
+
+  list.forEach((c, idx) => {
+    const score = c.composite_score || 0;
+    let scoreClass = 'score-low';
+    if (score >= 80) scoreClass = 'score-high';
+    else if (score >= 60) scoreClass = 'score-mid';
+
+    const cap = c.capacity;
+    let capHtml = '--';
+    if (cap) {
+      if (cap.label === 'fits') capHtml = '<span class="pill pill-fits">Fits</span>';
+      else if (cap.label === 'position exists') capHtml = '<span class="pill pill-position">Position Exists</span>';
+      else capHtml = '<span class="pill pill-no-capacity">No Capacity</span>';
+    }
+
+    const dte = c.days_to_earnings >= 999 ? 'N/A' : c.days_to_earnings + 'd';
+
+    const row = document.createElement('tr');
+    row.className = 'data-row';
+    row.setAttribute('data-idx', idx);
+    row.innerHTML = [
+      '<td><strong>' + esc(c.ticker) + '</strong></td>',
+      '<td>$' + Number(c.price || 0).toFixed(2) + '</td>',
+      '<td class="' + scoreClass + '">' + Number(score).toFixed(1) + '</td>',
+      '<td>' + Number(c.iv_rank || 0).toFixed(1) + '%</td>',
+      '<td>' + Number(c.roic_annualized || 0).toFixed(1) + '%</td>',
+      '<td>$' + Number(c.atm_spread || 0).toFixed(2) + '</td>',
+      '<td>' + dte + '</td>',
+      '<td>' + capHtml + '</td>',
+    ].join('');
+
+    row.onclick = function() { toggleSubRow(idx, row); };
+    body.appendChild(row);
+
+    // Sub-score row
+    const subRow = document.createElement('tr');
+    subRow.className = 'sub-row';
+    subRow.setAttribute('data-sub-idx', idx);
+    subRow.innerHTML = '<td colspan="8">' + buildSubGrid(c) + '</td>';
+    body.appendChild(subRow);
+  });
+}
+
+function buildSubGrid(c) {
+  const ss = c.sub_scores || {};
+  const items = [
+    { label: 'IV Rank', value: ss.iv_rank, pct: ss.iv_rank || 0 },
+    { label: 'Options Liquidity', value: ss.options_liquidity, pct: ss.options_liquidity || 0 },
+    { label: 'Technical Health', value: ss.technical_health, pct: ss.technical_health || 0 },
+    { label: 'Fundamental Quality', value: ss.fundamental_quality, pct: ss.fundamental_quality || 0 },
+    { label: 'ROIC Potential', value: ss.roic_potential, pct: ss.roic_potential || 0 },
+    { label: 'VRP Spread', value: ss.vrp_spread, pct: ss.vrp_spread || 0 },
+  ];
+
+  return '<div class="sub-grid">' + items.map(function(item) {
+    const v = Number(item.value || 0).toFixed(1);
+    const p = Math.min(100, Math.max(0, Number(item.pct || 0)));
+    const color = p >= 70 ? '#4caf50' : p >= 40 ? '#ff9800' : '#f44336';
+    return (
+      '<div class="sub-item">' +
+      '<div class="sub-item-label">' + esc(item.label) + '</div>' +
+      '<div class="sub-item-value" style="color:' + color + '">' + v + '</div>' +
+      '<div class="sub-bar"><div class="sub-bar-fill" style="width:' + p + '%;background:' + color + '"></div></div>' +
+      '</div>'
+    );
+  }).join('') + '</div>';
+}
+
+// =========================================================================
+// Sort
+// =========================================================================
+function sortBy(col) {
+  if (sortColumn === col) {
+    sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+  } else {
+    sortColumn = col;
+    sortDirection = 'desc';
+  }
+
+  candidates.sort(function(a, b) {
+    let va = a[col], vb = b[col];
+    // Capacity is nested
+    if (col === 'capacity') {
+      va = (a.capacity && a.capacity.label) || '';
+      vb = (b.capacity && b.capacity.label) || '';
+    }
+    if (va == null) va = 0;
+    if (vb == null) vb = 0;
+
+    if (typeof va === 'string') {
+      return sortDirection === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
+    }
+    return sortDirection === 'asc' ? va - vb : vb - va;
+  });
+
+  // Update header indicators
+  document.querySelectorAll('th').forEach(function(th) {
+    th.classList.remove('sorted-asc', 'sorted-desc');
+    th.querySelector('.sort-arrow').textContent = '';
+  });
+  const activeTh = document.querySelector('th[data-col="' + sortColumn + '"]');
+  if (activeTh) {
+    activeTh.classList.add(sortDirection === 'asc' ? 'sorted-asc' : 'sorted-desc');
+    activeTh.querySelector('.sort-arrow').textContent = sortDirection === 'asc' ? '▲' : '▼';
+  }
+
+  expandedRow = null;
+  renderTable(candidates);
+}
+
+// =========================================================================
+// Sub-row accordion
+// =========================================================================
+function toggleSubRow(idx, row) {
+  const prevSub = document.querySelector('.sub-row.open');
+  if (prevSub) {
+    prevSub.classList.remove('open');
+  }
+  if (expandedRow === idx) {
+    expandedRow = null;
+    row.classList.remove('expanded');
+    return;
+  }
+  const subRow = document.querySelector('[data-sub-idx="' + idx + '"]');
+  if (subRow) {
+    subRow.classList.add('open');
+    row.classList.add('expanded');
+    expandedRow = idx;
+  }
+}
+
+// =========================================================================
+// Positions
+// =========================================================================
+function renderPositions(positions) {
+  const empty = document.getElementById('positionsEmpty');
+  const table = document.getElementById('positionsTable');
+  const body = document.getElementById('positionsBody');
+
+  if (!positions || positions.length === 0) {
+    empty.style.display = 'block';
+    table.style.display = 'none';
+    return;
+  }
+
+  empty.style.display = 'none';
+  table.style.display = '';
+  body.innerHTML = '';
+
+  positions.forEach(function(p) {
+    const pnl = parseFloat(p.unrealized_pnl || 0);
+    const pnlClass = pnl >= 0 ? 'pnl-positive' : 'pnl-negative';
+    const pnlStr = (pnl >= 0 ? '+' : '') + pnl.toFixed(2);
+
+    const row = document.createElement('tr');
+    row.innerHTML = [
+      '<td><strong>' + esc(p.ticker || '') + '</strong></td>',
+      '<td>' + esc(p.sec_type || '') + '</td>',
+      '<td>' + (p.position || 0) + '</td>',
+      '<td>$' + Number(p.market_value || 0).toLocaleString() + '</td>',
+      '<td class="' + pnlClass + '">' + pnlStr + '</td>',
+      '<td>$' + Number(p.average_cost || 0).toFixed(2) + '</td>',
+    ].join('');
+    body.appendChild(row);
+  });
+}
+
+// =========================================================================
+// Refresh + SSE
+// =========================================================================
+function triggerRefresh() {
+  if (refreshRunning) return;
+
+  fetch('/refresh', { method: 'POST' })
+    .then(function(res) {
+      if (res.status === 409) {
+        showToast('Refresh already running', true);
+        return;
+      }
+      if (!res.ok) throw new Error('Refresh failed: ' + res.status);
+      return res.json();
+    })
+    .then(function(data) {
+      if (!data || !data.refresh_id) return;
+      startSSE();
+    })
+    .catch(function(err) {
+      showError(err.message);
+    });
+}
+
+function startSSE() {
+  refreshRunning = true;
+  const btn = document.getElementById('refreshBtn');
+  btn.disabled = true;
+  btn.textContent = '⟳ Refreshing...';
+
+  const progressArea = document.getElementById('progressArea');
+  progressArea.style.display = 'flex';
+  document.getElementById('progressFill').style.width = '0%';
+  document.getElementById('progressLabel').textContent = 'Connecting...';
+
+  if (eventSource) { eventSource.close(); }
+  eventSource = new EventSource('/progress');
+
+  eventSource.onmessage = function(e) {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch(_) { return; }
+
+    if (msg.stage === 'heartbeat') return;
+
+    if (msg.stage === 'superseded') {
+      eventSource.close();
+      finishRefresh(false);
+      return;
+    }
+
+    if (msg.stage === 'error') {
+      showError(msg.message || 'Refresh failed');
+      eventSource.close();
+      finishRefresh(false);
+      return;
+    }
+
+    if (msg.stage === 'done') {
+      // Fetch fresh candidates and rebuild
+      fetch('/api/candidates')
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+          candidates = data.candidates || [];
+          account = data.account_summary;
+          positions = data.positions || [];
+
+          updateGatewayStatus(data.gateway_connected);
+          updateTimestamp(data.last_refresh);
+          renderAccount(account);
+          renderPositions(positions);
+
+          document.getElementById('staleBanner').classList.toggle('visible', data.is_stale);
+
+          if (candidates.length === 0) {
+            document.getElementById('setupBox').style.display = 'block';
+          } else {
+            document.getElementById('setupBox').style.display = 'none';
+            renderTable(candidates);
+          }
+
+          document.getElementById('errorBanner').classList.remove('visible');
+        });
+
+      document.getElementById('progressFill').style.width = '100%';
+      document.getElementById('progressLabel').textContent = 'Done';
+      eventSource.close();
+      finishRefresh(true);
+      return;
+    }
+
+    // Stage progress
+    const stageNames = {
+      scanning: 'Scanning market...',
+      analyzing: 'Analyzing candidates...',
+      scoring: 'Scoring survivors...',
+    };
+    const label = stageNames[msg.stage] || msg.stage;
+    document.getElementById('progressLabel').textContent = label + (msg.count ? ' (' + msg.count + ')' : '');
+    document.getElementById('progressFill').style.width = msg.stage === 'scanning' ? '25%' : msg.stage === 'analyzing' ? '60%' : msg.stage === 'scoring' ? '85%' : '0%';
+  };
+
+  eventSource.onerror = function() {
+    eventSource.close();
+    finishRefresh(false);
+  };
+}
+
+function finishRefresh(success) {
+  refreshRunning = false;
+  const btn = document.getElementById('refreshBtn');
+  btn.disabled = false;
+  btn.textContent = '⟳ Refresh';
+
+  if (!success) {
+    document.getElementById('progressLabel').textContent = 'Failed';
+  }
+
+  setTimeout(function() {
+    document.getElementById('progressArea').style.display = 'none';
+    document.getElementById('progressFill').style.width = '0%';
+  }, 2000);
+}
+
+// =========================================================================
+// UI Helpers
+// =========================================================================
+function showError(msg) {
+  const banner = document.getElementById('errorBanner');
+  banner.textContent = '⚠ ' + msg;
+  banner.classList.add('visible');
+  setTimeout(function() { banner.classList.remove('visible'); }, 8000);
+}
+
+function showToast(msg, isError) {
+  const toast = document.getElementById('toast');
+  toast.textContent = msg;
+  toast.className = 'toast' + (isError ? ' error' : '') + ' show';
+  setTimeout(function() { toast.classList.remove('show'); }, 3000);
+}
+
+function esc(s) {
+  if (!s) return '';
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// =========================================================================
+// Boot
+// =========================================================================
+document.addEventListener('DOMContentLoaded', init);
+</script>
+
+</body>
+</html>
